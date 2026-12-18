@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import queue
 import threading
 import time
@@ -62,6 +63,7 @@ class CatPrinterApp:
         self.busy = False
         self.source_image: Image.Image | None = None
         self.preview_image: Image.Image | None = None
+        self._print_future = None
         self._preview_photo = None
         self._preview_job = None
 
@@ -151,7 +153,10 @@ class CatPrinterApp:
         # log ------------------------------------------------------------
         log_card = ttk.Frame(root, style="Card.TFrame", padding=(10, 8))
         log_card.pack(fill="x", padx=16, pady=(0, 14))
-        ttk.Label(log_card, text="Log", style="Muted.TLabel").pack(anchor="w")
+        log_head = ttk.Frame(log_card, style="Card.TFrame")
+        log_head.pack(fill="x")
+        ttk.Label(log_head, text="Log", style="Muted.TLabel").pack(side="left")
+        ttk.Button(log_head, text="Clear", command=self._clear_log).pack(side="right")
         log_frame = tk.Frame(log_card, bg=PANEL)
         log_frame.pack(fill="x")
         self.log_text = tk.Text(log_frame, height=8, bg="#0d0e13", fg=MUTED,
@@ -166,7 +171,10 @@ class CatPrinterApp:
         self.log_text.tag_configure("accent", foreground=ACCENT)
 
     def _build_left(self, parent: ttk.Frame):
-        ttk.Label(parent, text="LABEL", style="Section.TLabel").pack(anchor="w")
+        label_head = ttk.Frame(parent, style="Card.TFrame")
+        label_head.pack(fill="x")
+        ttk.Label(label_head, text="LABEL", style="Section.TLabel").pack(side="left")
+        ttk.Button(label_head, text="Clear", command=self._clear_text).pack(side="right")
 
         self.text_input = tk.Text(parent, height=7, width=42, bg=PANEL2, fg=TEXT,
                                   insertbackground=ACCENT, relief="flat",
@@ -217,6 +225,10 @@ class CatPrinterApp:
         self.print_btn = ttk.Button(parent, text="Print label", style="Accent.TButton",
                                    command=self._print_label)
         self.print_btn.pack(fill="x", pady=(0, 6))
+
+        self.cancel_btn = ttk.Button(parent, text="Cancel print", style="Danger.TButton",
+                                    command=self._cancel_print, state="disabled")
+        self.cancel_btn.pack(fill="x", pady=(0, 6))
 
         self.connect_btn = ttk.Button(parent, text="Connect printer", command=self._toggle_connect)
         self.connect_btn.pack(fill="x", pady=(0, 6))
@@ -382,14 +394,33 @@ class CatPrinterApp:
             self.bridge.post("log", "print finished")
             self.bridge.post("done", None)
 
-        self._run(self.printer.print_bitmap(
+        self._print_future = self._run(self.printer.print_bitmap(
             packed, bpl, mode=mode, intensity=intensity,
             progress=lambda sent, total: self.bridge.post("progress", (sent, total)),
         ), on_done=finished)
 
+    def _cancel_print(self):
+        if self._print_future is not None and not self._print_future.done():
+            self._print_future.cancel()
+        if self.connected:
+            self._run(self.printer.cancel_print())
+        self._append_log("print cancelled")
+        self._set_busy(False)
+
+    def _clear_text(self):
+        self.text_input.delete("1.0", "end")
+        self.source_image = None
+        self._update_preview()
+
+    def _clear_log(self):
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.configure(state="disabled")
+
     def _set_busy(self, busy: bool):
         self.busy = busy
         self.print_btn.configure(state="disabled" if busy else "normal")
+        self.cancel_btn.configure(state="normal" if busy else "disabled")
 
     # ------------------------------------------------------------- bridge
     def _run(self, coro, on_done=None, done_msg=None):
@@ -398,6 +429,8 @@ class CatPrinterApp:
         def callback(f):
             try:
                 result = f.result()
+            except concurrent.futures.CancelledError:
+                self.bridge.post("log", "operation cancelled")
             except Exception as exc:
                 self.bridge.post("error", str(exc))
             else:
@@ -407,6 +440,7 @@ class CatPrinterApp:
                     on_done(result)
 
         fut.add_done_callback(callback)
+        return fut
 
     def _poll_queue(self):
         try:
