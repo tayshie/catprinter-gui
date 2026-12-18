@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+gui_err.txt
+gui_out.txt
