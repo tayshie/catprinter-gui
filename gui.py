@@ -189,9 +189,9 @@ class CatPrinterApp:
         row = ttk.Frame(parent, style="Card.TFrame")
         row.pack(fill="x", pady=(0, 6))
         ttk.Label(row, text="Intensity").pack(side="left")
-        self.intensity_value = ttk.Label(row, text="80", style="Muted.TLabel")
+        self.intensity_value = ttk.Label(row, text="100", style="Muted.TLabel")
         self.intensity_value.pack(side="right")
-        self.intensity_scale = ttk.Scale(parent, from_=0, to=100, value=80,
+        self.intensity_scale = ttk.Scale(parent, from_=0, to=100, value=100,
                                         command=lambda v: self.intensity_value.configure(
                                             text=f"{float(v):.0f}"))
         self.intensity_scale.pack(fill="x", pady=(0, 8))
@@ -376,10 +376,16 @@ class CatPrinterApp:
         intensity = int(float(self.intensity_scale.get()))
 
         self._set_busy(True)
+
+        def finished(_result):
+            # runs on the BLE loop thread - only post to the UI queue from here
+            self.bridge.post("log", "print finished")
+            self.bridge.post("done", None)
+
         self._run(self.printer.print_bitmap(
             packed, bpl, mode=mode, intensity=intensity,
             progress=lambda sent, total: self.bridge.post("progress", (sent, total)),
-        ), on_done=lambda _r: self._append_log("print finished", "ok"))
+        ), on_done=finished)
 
     def _set_busy(self, busy: bool):
         self.busy = busy
